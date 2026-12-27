@@ -65,6 +65,25 @@ interface SnapshotResponse {
   data?: { picUrl?: string; imageBase64?: string }
 }
 
+export interface EzAlarm {
+  alarmId:      string
+  deviceSerial: string
+  channelNo:    number
+  alarmType:    number   // 1=motion, 2=person detection, 3=vehicle
+  alarmTime:    number   // epoch seconds
+  picUrl?:      string   // snapshot URL if included by EZCloud
+  picBase64?:   string   // inline base64 JPEG from camera-level push (Uniview ISAPI)
+}
+
+interface AlarmListResponse {
+  code:    number
+  message: string
+  data?: {
+    total?:     number
+    alarmList?: EzAlarm[]
+  }
+}
+
 const GLOBAL_SERVER = 'global.ezcloud.uniview.com'
 const USER_AGENT    = 'UNVDesktop/1.0'
 
@@ -224,5 +243,58 @@ export class EzcloudClient {
     const url = resp.data?.picUrl
     if (!url) throw new Error(`EZCloud: no snapshot URL para ${serial}`)
     return url
+  }
+
+  // ─── alarmas ────────────────────────────────────────────────────────────────
+
+  async listAlarms(since: Date, serial?: string): Promise<EzAlarm[]> {
+    const [accessToken, server] = await Promise.all([this.getToken(), this.getServer()])
+    const startTime = Math.floor(since.getTime() / 1000)
+    const endTime   = Math.floor(Date.now() / 1000)
+
+    const body: Record<string, unknown> = {
+      pageNum:   1,
+      pageSize:  50,
+      startTime,
+      endTime,
+    }
+    if (serial) body.deviceSerial = serial
+
+    // Try multiple endpoint names (Uniview API varies by version)
+    const endpoints = [
+      '/openapi/alarm/list',
+      '/openapi/alarm/record/list',
+      '/openapi/device/alarm/list',
+      '/openapi/alarm/query/list',
+      '/openapi/alarm/history/list',
+      '/openapi/alarm/v2/list',
+    ]
+    for (const ep of endpoints) {
+      let resp: AlarmListResponse | null = null
+      try {
+        resp = await this.post<AlarmListResponse>(server, ep, body, accessToken)
+      } catch (e: any) {
+        // 2082 = rate limited — stop immediately, no point trying more endpoints
+        if (e.message?.includes('2082') || e.message?.toLowerCase().includes('too frequent')) {
+          console.log(`[ezcloud-client] Rate limited (2082) — abortando búsqueda de alarmas`)
+          break
+        }
+        // 404 = endpoint doesn't exist, skip silently; other errors log
+        if (!e.message?.includes('404')) {
+          console.log(`[ezcloud-client] ${ep} → ${e.message}`)
+        }
+        continue
+      }
+      // Got a response — use it regardless of whether alarmList exists
+      if (resp.code === 200 || resp.code === 0) {
+        const list = resp.data?.alarmList ?? []
+        console.log(`[ezcloud-client] ${ep} → ${list.length} alarma(s)`)
+        return list
+      }
+      console.log(`[ezcloud-client] ${ep} → code=${resp.code} "${resp.message}"`)
+    }
+    // No alarm endpoint found — fallback: try snapshot-diff approach is left for future
+    console.log('[ezcloud-client] Ningún endpoint de alarmas disponible en este servidor')
+    return []
   }
 }

@@ -28,4 +28,10 @@ export const ezcloudService = {
     api.get<{ url: string }>(`/ext/ezcloud/stream/${serial}`, { params: { channel } }),
   getSnapshot: (serial: string, channel = '1') =>
     api.get<{ url: string }>(`/ext/ezcloud/snapshot/${serial}/${channel}`),
+  setAlertas: (serial: string, activas: boolean) =>
+    api.put<{ ok: boolean; alertas_activas: boolean }>(`/ext/ezcloud/alertas/${serial}`, { activas }),
+  getProteccionClientes: (comunidadId: string) =>
+    api.get<{ cliente_id: string; activa: boolean }[]>('/ext/ezcloud/proteccion-clientes', { params: { comunidad_id: comunidadId } }),
+  setProteccionCliente: (clienteId: string, comunidadId: string, activa: boolean) =>
+    api.put<{ ok: boolean }>('/ext/ezcloud/proteccion-clientes', { cliente_id: clienteId, comunidad_id: comunidadId, activa }),
 }

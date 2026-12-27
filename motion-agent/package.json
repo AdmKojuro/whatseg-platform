@@ -1,0 +1,13 @@
+{
+  "name": "motion-agent",
+  "version": "1.0.0",
+  "description": "Agente local de detección de movimiento EZCloud → WhatsApp",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "install-service": "pm2 start index.js --name motion-agent && pm2 save && pm2 startup"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

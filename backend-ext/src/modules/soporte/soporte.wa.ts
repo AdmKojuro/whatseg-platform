@@ -8,6 +8,64 @@ import path from 'path'
 import fs from 'fs/promises'
 import QRCode from 'qrcode'
 import * as repo from './soporte.repository'
+import { prisma } from '../../shared/config/prisma'
+
+// ─── LID self-registration ─────────────────────────────────────────────────────
+// WhatsApp @usernames use LIDs (Linked Device Identifiers) instead of phone numbers.
+// The number before @lid is an internal WA ID, NOT the user's phone.
+// We store lid → phone mappings in lid_registros so the bot can recognize them.
+
+/** lid → timestamp when registration was started (in-memory, TTL 10 min) */
+const _pendingLid = new Map<string, number>()
+const LID_PENDING_TTL_MS = 10 * 60 * 1000
+
+async function ensureLidTable() {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS lid_registros (
+      lid       TEXT PRIMARY KEY,
+      telefono  TEXT NOT NULL,
+      nombre    TEXT,
+      created_at TIMESTAMPTZ DEFAULT now()
+    )
+  `)
+}
+
+async function getLidMapping(lid: string): Promise<string | null> {
+  const rows = await prisma.$queryRawUnsafe<{ telefono: string }[]>(
+    `SELECT telefono FROM lid_registros WHERE lid = $1`, lid
+  )
+  return rows[0]?.telefono ?? null
+}
+
+async function saveLidMapping(lid: string, telefono: string, nombre: string) {
+  await prisma.$executeRawUnsafe(
+    `INSERT INTO lid_registros (lid, telefono, nombre)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (lid) DO UPDATE SET telefono = $2, nombre = $3, created_at = now()`,
+    lid, telefono, nombre
+  )
+}
+
+/** Returns the canonical phone stored in DB, or null if not found.
+ *  Handles: +573001234567 / 573001234567 / 3001234567 */
+async function findClienteByPhone(rawPhone: string): Promise<string | null> {
+  const digits = rawPhone.replace(/\D/g, '')
+  const variants = new Set<string>()
+  variants.add(digits)           // as typed (stripped)
+  variants.add(`+${digits}`)     // with leading +
+  if (digits.startsWith('57')) {
+    variants.add(`+${digits}`)   // already added above
+    variants.add(digits.slice(2)) // strip 57 country code
+  } else {
+    variants.add(`57${digits}`)  // prepend country code (no +)
+    variants.add(`+57${digits}`) // prepend +57
+  }
+  const rows = await prisma.$queryRawUnsafe<{ celular: string }[]>(
+    `SELECT celular FROM clientes WHERE celular = ANY($1::text[]) LIMIT 1`,
+    [...variants]
+  )
+  return rows[0]?.celular ?? null
+}
 
 // ─── Estado global de la conexión ─────────────────────────────────────────────
 
@@ -44,6 +102,8 @@ export async function sendWAMessage(caso_id: string, phone: string, opts: {
   if (!_sock || _status !== 'connected') throw new Error('WhatsApp no conectado')
   const jid = phone.replace(/\D/g, '') + '@s.whatsapp.net'
   await _sock.sendMessage(jid, { text: opts.textoWA })
+  // Guardar en módulo de conversaciones (panel WhatsApp)
+  await saveWaMensaje(phone, 'Agente', 'OUT', opts.textoWA).catch(() => {})
   await repo.crearMensaje({
     caso_id,
     autor:           'AGENTE',
@@ -68,6 +128,9 @@ export async function logoutWA() {
 export async function initBotonWA() {
   if (_reconnecting) return
   _reconnecting = true
+
+  // Crear tabla de mapeo LID → teléfono si no existe
+  await ensureLidTable().catch(e => console.error('[SOPORTE-WA] ensureLidTable error:', e?.message))
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR)
@@ -137,14 +200,12 @@ export async function initBotonWA() {
         if (msg.key.fromMe) continue           // ignorar mensajes propios
         if (!msg.message)   continue
 
-        // Aceptar @s.whatsapp.net (formato clásico) y @lid (Linked ID, protocolo nuevo)
+        // Aceptar @s.whatsapp.net (formato clásico) y @lid (username, protocolo nuevo)
         const isIndividual = jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid')
         if (!isIndividual) continue
 
-        const phone = jid.endsWith('@lid')
-          ? jid.replace('@lid', '')
-          : jid.replace('@s.whatsapp.net', '')
-        const nombre = msg.pushName || phone
+        const nombre = msg.pushName || jid
+
         // Baileys a veces envuelve el mensaje real en capas adicionales
         const inner: any =
           (msg.message as any).ephemeralMessage?.message ||
@@ -164,6 +225,69 @@ export async function initBotonWA() {
 
         if (!texto) continue
 
+        // ── LID (@username) — necesita mapeo a número de celular ───────────────
+        if (jid.endsWith('@lid')) {
+          const lid = jid.replace('@lid', '')
+
+          // 1. ¿Ya tenemos el mapeo guardado?
+          const mappedPhone = await getLidMapping(lid)
+          if (mappedPhone) {
+            await handleIncomingWA(mappedPhone, nombre, texto)
+            continue
+          }
+
+          // 2. WhatsApp incluye el número real en key.senderPn incluso para JIDs @lid.
+          //    Si está disponible lo usamos directamente y guardamos el mapeo.
+          const senderPn: string = (msg.key as any).senderPn || ''
+          if (senderPn.endsWith('@s.whatsapp.net')) {
+            const phone = senderPn.replace('@s.whatsapp.net', '')
+            await saveLidMapping(lid, phone, nombre)
+            console.log(`[SOPORTE-WA] LID ${lid} resuelto via senderPn → ${phone}`)
+            await handleIncomingWA(phone, nombre, texto)
+            continue
+          }
+
+          // Limpiar pendientes expirados
+          const pendingTs = _pendingLid.get(lid)
+          if (pendingTs && Date.now() - pendingTs > LID_PENDING_TTL_MS) {
+            _pendingLid.delete(lid)
+          }
+
+          // 3. ¿Está en proceso de registro? → el texto ES su número
+          if (_pendingLid.has(lid)) {
+            const rawPhone = texto.replace(/\D/g, '')
+            if (rawPhone.length >= 7) {
+              const canonicalPhone = await findClienteByPhone(rawPhone)
+              if (canonicalPhone) {
+                await saveLidMapping(lid, canonicalPhone, nombre)
+                _pendingLid.delete(lid)
+                await _sock!.sendMessage(jid, {
+                  text: '✅ ¡Te reconocí! Ya puedes escribirme normalmente.',
+                })
+                // No enrutamos el número como mensaje — esperamos el próximo mensaje real
+              } else {
+                await _sock!.sendMessage(jid, {
+                  text: '❌ No encontré ese número en el sistema. Por favor verifícalo e intenta de nuevo.',
+                })
+              }
+            } else {
+              await _sock!.sendMessage(jid, {
+                text: 'Por favor escribe solo tu número de celular (ej: 3001234567).',
+              })
+            }
+            continue
+          }
+
+          // 4. Primer contacto con LID desconocido → pedir número
+          _pendingLid.set(lid, Date.now())
+          await _sock!.sendMessage(jid, {
+            text: `Hola ${nombre} 👋\n\nUsas un nombre de usuario de WhatsApp (@username), por lo que necesito verificar tu identidad.\n\nPor favor escríbeme tu *número de celular* para reconocerte:`,
+          })
+          continue
+        }
+
+        // ── Formato clásico @s.whatsapp.net ───────────────────────────────────
+        const phone = jid.replace('@s.whatsapp.net', '')
         await handleIncomingWA(phone, nombre, texto)
       }
     })
@@ -193,8 +317,19 @@ async function translateToES(text: string): Promise<{ translated: string; srcLan
 
 // ─── Lógica de mensajes entrantes ─────────────────────────────────────────────
 
+async function saveWaMensaje(celular: string, nombre: string, direccion: 'IN' | 'OUT', texto: string) {
+  await prisma.$executeRawUnsafe(
+    `INSERT INTO domotica_wa_mensajes (celular, nombre, direccion, texto)
+     VALUES ($1, $2, $3, $4)`,
+    celular, nombre, direccion, texto
+  )
+}
+
 async function handleIncomingWA(phone: string, nombre: string, texto: string) {
   try {
+    // Guardar en módulo de conversaciones (panel WhatsApp)
+    await saveWaMensaje(phone, nombre, 'IN', texto).catch(() => {})
+
     // Buscar caso ABIERTO o EN_PROCESO para este teléfono
     let caso = await repo.obtenerCasoActivoPorTelefono(phone)
 

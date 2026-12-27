@@ -43,7 +43,7 @@ export default function ClienteListPage() {
   const [showCreate, setShowCreate] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
-  const [form, setForm] = useState({ nombre: '', celular: '', identificador: '', comunidad_id: comunidadFiltro ?? '' })
+  const [form, setForm] = useState({ nombre: '', celular: '', identificador: '', asignar_comunidad: comunidadFiltro ?? '' })
 
   const fetchClientes = useCallback(async () => {
     try {
@@ -78,7 +78,7 @@ export default function ClienteListPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     setCreateError(null)
-    if (!form.nombre.trim() || !form.celular.trim() || !form.identificador.trim() || !form.comunidad_id) {
+    if (!form.nombre.trim() || !form.celular.trim() || !form.identificador.trim() || !form.asignar_comunidad) {
       setCreateError('Todos los campos son obligatorios')
       return
     }
@@ -88,14 +88,23 @@ export default function ClienteListPage() {
         nombre: form.nombre.trim(),
         celular: form.celular.trim(),
         identificador: form.identificador.trim(),
-        comunidad_id: form.comunidad_id,
+        asignar_comunidad: form.asignar_comunidad,
       })
       setShowCreate(false)
-      setForm({ nombre: '', celular: '', identificador: '', comunidad_id: '' })
+      setForm({ nombre: '', celular: '', identificador: '', asignar_comunidad: '' })
       await fetchClientes()
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { message?: string } } }
-      setCreateError(axiosErr.response?.data?.message ?? (err instanceof Error ? err.message : 'Error al crear cliente'))
+      const status = (err as { response?: { status?: number } }).response?.status
+      const data = (err as { response?: { data?: unknown } }).response?.data as Record<string, unknown> | undefined
+      const raw = typeof data?.error === 'string' ? data.error
+        : typeof data?.message === 'string' ? data.message
+        : err instanceof Error ? err.message
+        : 'Error al crear cliente'
+      const msg = status === 409
+        ? 'Este cliente ya está registrado en esta comunidad. Verifica la lista o usa un número de celular diferente.'
+        : /celular|P2002|unique/i.test(raw) ? 'Este número de celular ya está registrado por otro cliente'
+        : raw
+      setCreateError(msg)
     } finally {
       setCreating(false)
     }
@@ -129,7 +138,7 @@ export default function ClienteListPage() {
         <Button
           variant="primary"
           icon={<Plus className="w-4 h-4" />}
-          onClick={() => { setForm({ nombre: '', celular: '', identificador: '', comunidad_id: '' }); setCreateError(null); setShowCreate(true) }}
+          onClick={() => { setForm({ nombre: '', celular: '', identificador: '', asignar_comunidad: '' }); setCreateError(null); setShowCreate(true) }}
         >
           Nuevo Cliente
         </Button>
@@ -269,8 +278,8 @@ export default function ClienteListPage() {
           <div>
             <label className="block text-sm font-medium text-gray-300 mb-1">Comunidad</label>
             <select
-              value={form.comunidad_id}
-              onChange={(e) => setForm({ ...form, comunidad_id: e.target.value })}
+              value={form.asignar_comunidad}
+              onChange={(e) => setForm({ ...form, asignar_comunidad: e.target.value })}
               className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             >
               <option value="">Seleccionar comunidad...</option>

@@ -233,8 +233,10 @@ export default function ClienteDetailPage() {
       setShowEdit(false)
       await fetchCliente()
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { message?: string } } }
-      setEditError(axiosErr.response?.data?.message ?? (err instanceof Error ? err.message : 'Error al actualizar'))
+      const axiosErr = err as { response?: { data?: { error?: string; message?: string } } }
+      const raw = axiosErr.response?.data?.error ?? axiosErr.response?.data?.message ?? (err instanceof Error ? err.message : 'Error al actualizar')
+      const msg = /celular|P2002|unique/i.test(raw) ? 'Este número de celular ya está registrado por otro cliente' : raw
+      setEditError(msg)
     } finally {
       setEditing(false)
     }

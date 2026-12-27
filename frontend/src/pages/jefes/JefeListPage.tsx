@@ -36,7 +36,7 @@ export default function JefeListPage() {
   const [unassigningId, setUnassigningId] = useState<string | null>(null)
 
   const [showCreate, setShowCreate] = useState(false)
-  const [createForm, setCreateForm] = useState({ nombre: '', celular: '' })
+  const [createForm, setCreateForm] = useState({ nombre: '', celular: '', comunidad_id: '' })
   const [creating, setCreating] = useState(false)
 
   const showMsg = (msg: string) => {
@@ -169,9 +169,9 @@ export default function JefeListPage() {
     try {
       setCreating(true)
       setError(null)
-      await jefeService.create({ nombre: createForm.nombre.trim(), celular: createForm.celular.trim() })
+      await jefeService.create({ nombre: createForm.nombre.trim(), celular: createForm.celular.trim(), comunidad_ids: [createForm.comunidad_id] })
       setShowCreate(false)
-      setCreateForm({ nombre: '', celular: '' })
+      setCreateForm({ nombre: '', celular: '', comunidad_id: '' })
       showMsg('Jefe creado')
       fetchJefes()
     } catch { setError('Error al crear jefe') }
@@ -186,7 +186,7 @@ export default function JefeListPage() {
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE)
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
-  const assignedIds = new Set(selected?.comunidades?.map(jc => jc.comunidad_id) ?? [])
+  const assignedIds = new Set(selected?.jefes_comunidades?.map(jc => jc.comunidad_id) ?? [])
   const availableComs = comunidades.filter(c => !assignedIds.has(c.id))
 
   return (
@@ -260,8 +260,8 @@ export default function JefeListPage() {
                   </div>
                   <div className="flex items-center gap-3 mt-0.5 pl-4">
                     <span className="text-xs text-gray-400">{jefe.celular}</span>
-                    {jefe.comunidades && jefe.comunidades.length > 0 && (
-                      <span className="text-xs text-gray-500">{jefe.comunidades.length} com.</span>
+                    {jefe.jefes_comunidades && jefe.jefes_comunidades.length > 0 && (
+                      <span className="text-xs text-gray-500">{jefe.jefes_comunidades.length} com.</span>
                     )}
                   </div>
                 </button>
@@ -388,16 +388,16 @@ export default function JefeListPage() {
                   </button>
                 </div>
 
-                {selected.comunidades && selected.comunidades.length > 0 ? (
+                {selected.jefes_comunidades && selected.jefes_comunidades.length > 0 ? (
                   <div className="divide-y divide-gray-700">
-                    {selected.comunidades.map(jc => (
+                    {selected.jefes_comunidades.map(jc => (
                       <div key={jc.id} className="flex items-center justify-between py-3">
                         <div className="flex items-center gap-2">
                           <Building2 className="w-4 h-4 text-blue-500 shrink-0" />
                           <div>
-                            <p className="text-sm font-medium text-white">{jc.comunidad?.nombre || 'Comunidad'}</p>
-                            {jc.comunidad?.codigo && (
-                              <p className="text-xs text-gray-500">{jc.comunidad.codigo}</p>
+                            <p className="text-sm font-medium text-white">{jc.comunidades?.nombre || 'Comunidad'}</p>
+                            {jc.comunidades?.codigo && (
+                              <p className="text-xs text-gray-500">{jc.comunidades.codigo}</p>
                             )}
                           </div>
                         </div>
@@ -476,6 +476,17 @@ export default function JefeListPage() {
                 <input type="text" required value={createForm.celular}
                   onChange={e => setCreateForm(f => ({ ...f, celular: e.target.value }))}
                   className="w-full px-3 py-2 text-sm bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1">Comunidad</label>
+                <select required value={createForm.comunidad_id}
+                  onChange={e => setCreateForm(f => ({ ...f, comunidad_id: e.target.value }))}
+                  className="w-full px-3 py-2 text-sm bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="">Seleccionar comunidad...</option>
+                  {comunidades.map(c => (
+                    <option key={c.id} value={c.id}>{c.nombre} {c.codigo}</option>
+                  ))}
+                </select>
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 text-sm text-gray-300 bg-gray-700 rounded-lg hover:bg-gray-600">Cancelar</button>

@@ -1,4 +1,4 @@
-﻿import { useState } from 'react'
+﻿import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   UserCog,
@@ -8,25 +8,32 @@ import {
   AlertCircle,
 } from 'lucide-react'
 import { jefeService } from '../../services/jefe.service'
+import { comunidadService } from '../../services/comunidad.service'
 
 export default function JefeCreatePage() {
   const navigate = useNavigate()
   const [form, setForm] = useState({
     nombre: '',
     celular: '',
+    comunidad_id: '',
   })
+  const [comunidades, setComunidades] = useState<{ id: string; nombre: string; codigo: string }[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    comunidadService.list().then(r => setComunidades(r.data as unknown as { id: string; nombre: string; codigo: string }[])).catch(() => {})
+  }, [])
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setForm({ ...form, [e.target.name]: e.target.value })
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!form.nombre.trim() || !form.celular.trim()) {
-      setError('El nombre y el celular son obligatorios')
+    if (!form.nombre.trim() || !form.celular.trim() || !form.comunidad_id) {
+      setError('El nombre, celular y comunidad son obligatorios')
       return
     }
 
@@ -36,6 +43,7 @@ export default function JefeCreatePage() {
       await jefeService.create({
         nombre: form.nombre.trim(),
         celular: form.celular.trim(),
+        comunidad_ids: [form.comunidad_id],
       })
       navigate('/jefes')
     } catch (err: unknown) {
@@ -101,6 +109,22 @@ export default function JefeCreatePage() {
               className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               placeholder="Numero de celular"
             />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-300 mb-1">Comunidad</label>
+            <select
+              name="comunidad_id"
+              value={form.comunidad_id}
+              onChange={handleChange}
+              required
+              className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            >
+              <option value="">Seleccionar comunidad...</option>
+              {comunidades.map(c => (
+                <option key={c.id} value={c.id}>{c.nombre} {c.codigo}</option>
+              ))}
+            </select>
           </div>
 
           <div className="flex items-center gap-3 pt-4">

@@ -23,9 +23,13 @@ import {
   PowerOff,
   UserMinus,
   Monitor,
+  Shield,
+  BellOff,
+  Search,
 } from 'lucide-react'
 import { comunidadService } from '../../services/comunidad.service'
 import { clienteService } from '../../services/cliente.service'
+import { ezcloudService } from '../../services/ezcloud.service'
 import { dispositivoService } from '../../services/dispositivo.service'
 import { dashboardService } from '../../services/dashboard.service'
 import { activacionService } from '../../services/activacion.service'
@@ -76,6 +80,7 @@ export default function ComunidadDetailPage() {
   const [showCreateCliente, setShowCreateCliente] = useState(false)
   const [createClienteForm, setCreateClienteForm] = useState({ nombre: '', celular: '', identificador: '' })
   const [creatingCliente, setCreatingCliente] = useState(false)
+  const [createClienteError, setCreateClienteError] = useState<string | null>(null)
 
   // Edit / delete / toggle cliente
   const [editingCliente, setEditingCliente] = useState<Cliente | null>(null)
@@ -87,6 +92,10 @@ export default function ComunidadDetailPage() {
   const [desasignarClienteId, setDesasignarClienteId] = useState<string | null>(null)
   const [desasignandoCliente, setDesasignandoCliente] = useState(false)
 
+  // EZCloud proteccion (motion alert) per-client toggle
+  const [proteccionMap, setProteccionMap] = useState<Record<string, boolean>>({})
+  const [togglingProteccionId, setTogglingProteccionId] = useState<string | null>(null)
+
   // Activacion evidence modal
   const [selectedActivacion, setSelectedActivacion] = useState<Activacion | null>(null)
   const [deletingActivacionId, setDeletingActivacionId] = useState<string | null>(null)
@@ -95,6 +104,15 @@ export default function ComunidadDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deletingComunidad, setDeletingComunidad] = useState(false)
   const [togglingActiva, setTogglingActiva] = useState(false)
+
+  // Filters
+  const [clienteSearch, setClienteSearch] = useState('')
+  const [clienteEstado, setClienteEstado] = useState<'todos' | 'activos' | 'inactivos'>('todos')
+  const [dispFilterSearch, setDispFilterSearch] = useState('')
+  const [dispFilterEstado, setDispFilterEstado] = useState<'todos' | 'online' | 'offline'>('todos')
+  const [activacionSearch, setActivacionSearch] = useState('')
+  const [activacionResultado, setActivacionResultado] = useState<'todos' | 'EXITOSO' | 'FALLIDO'>('todos')
+  const [jefeSearch, setJefeSearch] = useState('')
 
   // Assign device modal
   const [showAsignarDispositivo, setShowAsignarDispositivo] = useState(false)
@@ -118,15 +136,23 @@ export default function ComunidadDetailPage() {
         nombre: createClienteForm.nombre.trim(),
         celular: createClienteForm.celular.trim(),
         identificador: createClienteForm.identificador.trim(),
-        comunidad_id: id,
+        asignar_comunidad: id,
       })
       setShowCreateCliente(false)
       setCreateClienteForm({ nombre: '', celular: '', identificador: '' })
       showSuccess('Cliente creado exitosamente')
       await fetchClientes()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al crear cliente'
-      setError(msg)
+      const status = (err as { response?: { status?: number } }).response?.status
+      const data = (err as { response?: { data?: unknown } }).response?.data as Record<string, unknown> | undefined
+      const raw = typeof data?.error === 'string' ? data.error
+        : typeof data?.message === 'string' ? data.message
+        : err instanceof Error ? err.message
+        : 'Error al crear cliente'
+      const msg = status === 409
+        ? 'Este cliente ya está registrado en esta comunidad. Verifica la lista de clientes o usa un número de celular diferente.'
+        : raw
+      setCreateClienteError(msg)
     } finally {
       setCreatingCliente(false)
     }
@@ -319,12 +345,8 @@ export default function ComunidadDetailPage() {
         const res = await extApi.get<Cliente[]>('/ext/admin-app/mis-clientes')
         setClientes(res.data ?? [])
       } else {
-        const response = await clienteService.list({ comunidad_id: id })
-        const data: Cliente[] = response.data
-        const filtered = data.filter(
-          (c) => !c.comunidades || c.comunidades.some((cc) => cc.comunidad_id === id)
-        )
-        setClientes(filtered)
+        const response = await clienteService.listByComunidad(id, { limit: 1000 })
+        setClientes(response.data.data ?? [])
       }
     } catch {
       // silent
@@ -332,6 +354,33 @@ export default function ComunidadDetailPage() {
       setLoadingClientes(false)
     }
   }, [id, isAdmin])
+
+  const fetchProteccionClientes = useCallback(async () => {
+    if (!id) return
+    try {
+      const res = await ezcloudService.getProteccionClientes(id)
+      const map: Record<string, boolean> = {}
+      for (const row of res.data) map[row.cliente_id] = row.activa
+      setProteccionMap(map)
+    } catch {
+      // silent — no EZCloud cameras may exist
+    }
+  }, [id])
+
+  const handleToggleProteccion = async (clienteId: string) => {
+    if (!id) return
+    const current = proteccionMap[clienteId] ?? false
+    try {
+      setTogglingProteccionId(clienteId)
+      await ezcloudService.setProteccionCliente(clienteId, id, !current)
+      setProteccionMap(prev => ({ ...prev, [clienteId]: !current }))
+      showSuccess(`Alertas de movimiento ${!current ? 'activadas' : 'desactivadas'} para este cliente`)
+    } catch {
+      setError('Error al cambiar configuración de alertas')
+    } finally {
+      setTogglingProteccionId(null)
+    }
+  }
 
   const fetchDispositivos = useCallback(async () => {
     if (!id) return
@@ -363,7 +412,7 @@ export default function ComunidadDetailPage() {
       } else {
         const res = await jefeService.list()
         const allJefes = res.data as unknown as Jefe[]
-        setJefes(allJefes.filter((j) => j.comunidades?.some((jc) => jc.comunidad_id === id)))
+        setJefes(allJefes.filter((j) => j.jefes_comunidades?.some((jc) => jc.comunidad_id === id)))
       }
     } catch {
       // silent
@@ -403,7 +452,8 @@ export default function ComunidadDetailPage() {
     fetchDispositivos()
     fetchActivaciones()
     fetchJefes()
-  }, [fetchClientes, fetchDispositivos, fetchActivaciones, fetchJefes])
+    fetchProteccionClientes()
+  }, [fetchClientes, fetchDispositivos, fetchActivaciones, fetchJefes, fetchProteccionClientes])
 
   // Auto-refresh activaciones y dispositivos cada 5 s
   useEffect(() => {
@@ -452,6 +502,43 @@ export default function ComunidadDetailPage() {
       setSaving(false)
     }
   }
+
+  // ── Filtered arrays (client-side) ──────────────────────────────────────────
+  const clientesFiltrados = clientes.filter((c) => {
+    const q = clienteSearch.toLowerCase()
+    const matchText = !q
+      || c.nombre.toLowerCase().includes(q)
+      || c.celular.includes(q)
+      || (c.identificador || '').toLowerCase().includes(q)
+    const matchEstado = clienteEstado === 'todos' || (clienteEstado === 'activos' ? c.activo : !c.activo)
+    return matchText && matchEstado
+  })
+
+  const dispositivosFiltrados = dispositivos.filter((d) => {
+    const q = dispFilterSearch.toLowerCase()
+    const matchText = !q
+      || (d.nombre || '').toLowerCase().includes(q)
+      || (d.tipo || '').toLowerCase().includes(q)
+      || (d.id_interno || '').toLowerCase().includes(q)
+    const matchEstado = dispFilterEstado === 'todos' || (dispFilterEstado === 'online' ? d.online : !d.online)
+    return matchText && matchEstado
+  })
+
+  const activacionesFiltradas = activaciones.filter((a) => {
+    const q = activacionSearch.toLowerCase()
+    const matchText = !q
+      || (a.cliente?.nombre || '').toLowerCase().includes(q)
+      || (a.cliente?.celular || '').includes(q)
+      || (a.cliente?.identificador || '').toLowerCase().includes(q)
+      || (a.dispositivo?.nombre || '').toLowerCase().includes(q)
+    const matchResultado = activacionResultado === 'todos' || a.resultado === activacionResultado
+    return matchText && matchResultado
+  })
+
+  const jefesFiltrados = jefes.filter((j) => {
+    const q = jefeSearch.toLowerCase()
+    return !q || j.nombre.toLowerCase().includes(q) || (j.celular || '').includes(q)
+  })
 
   if (loading) {
     return (
@@ -714,11 +801,32 @@ export default function ComunidadDetailPage() {
 
       {activeTab === 'clientes' && (
         <div className="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-3 border-b border-gray-700">
-            <span className="text-sm text-gray-400">{clientes.length} cliente{clientes.length !== 1 ? 's' : ''}</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-3 border-b border-gray-700">
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Buscar por nombre, celular o identificador..."
+                value={clienteSearch}
+                onChange={(e) => setClienteSearch(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 bg-gray-700 border border-gray-600 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+            <select
+              value={clienteEstado}
+              onChange={(e) => setClienteEstado(e.target.value as 'todos' | 'activos' | 'inactivos')}
+              className="px-3 py-1.5 bg-gray-700 border border-gray-600 rounded-lg text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >
+              <option value="todos">Todos</option>
+              <option value="activos">Activos</option>
+              <option value="inactivos">Inactivos</option>
+            </select>
+            <span className="text-xs text-gray-500 whitespace-nowrap">
+              {clientesFiltrados.length} de {clientes.length}
+            </span>
             <button
-              onClick={() => setShowCreateCliente(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 text-white text-xs font-medium rounded-lg hover:bg-brand-700 transition-colors"
+              onClick={() => { setShowCreateCliente(true); setCreateClienteError(null) }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 text-white text-xs font-medium rounded-lg hover:bg-brand-700 transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               Crear Cliente
@@ -742,14 +850,14 @@ export default function ComunidadDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-700">
-                  {clientes.length === 0 ? (
+                  {clientesFiltrados.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="text-center py-12 text-gray-500">
-                        No hay clientes en esta comunidad
+                        {clientes.length === 0 ? 'No hay clientes en esta comunidad' : 'Sin resultados para ese filtro'}
                       </td>
                     </tr>
                   ) : (
-                    clientes.map((cliente) => (
+                    clientesFiltrados.map((cliente) => (
                       <tr key={cliente.id} className="hover:bg-gray-700/30 transition-colors">
                         <td className="px-6 py-4 font-medium text-white">{cliente.nombre}</td>
                         <td className="px-6 py-4 text-gray-400">{cliente.celular}</td>
@@ -801,6 +909,22 @@ export default function ComunidadDetailPage() {
                               <UserMinus className="w-4 h-4" />
                             </button>
                             <button
+                              onClick={() => handleToggleProteccion(cliente.id)}
+                              disabled={togglingProteccionId === cliente.id}
+                              title={proteccionMap[cliente.id] ? 'Desactivar alertas de movimiento' : 'Activar alertas de movimiento'}
+                              className={`p-1.5 rounded-lg transition-colors ${
+                                proteccionMap[cliente.id]
+                                  ? 'text-emerald-400 bg-emerald-500/20 hover:bg-emerald-500/30'
+                                  : 'text-gray-500 hover:text-emerald-400 hover:bg-emerald-500/20'
+                              }`}
+                            >
+                              {togglingProteccionId === cliente.id
+                                ? <Loader2 className="w-4 h-4 animate-spin" />
+                                : proteccionMap[cliente.id]
+                                ? <Shield className="w-4 h-4" />
+                                : <BellOff className="w-4 h-4" />}
+                            </button>
+                            <button
                               onClick={() => setDeleteClienteId(cliente.id)}
                               title="Eliminar"
                               className="p-1.5 text-gray-500 hover:text-red-400 hover:bg-red-500/20 rounded-lg transition-colors"
@@ -821,6 +945,21 @@ export default function ComunidadDetailPage() {
 
       {activeTab === 'jefes' && (
         <div className="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden">
+          <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-700">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Buscar por nombre o celular..."
+                value={jefeSearch}
+                onChange={(e) => setJefeSearch(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 bg-gray-700 border border-gray-600 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+            <span className="text-xs text-gray-500 whitespace-nowrap">
+              {jefesFiltrados.length} de {jefes.length}
+            </span>
+          </div>
           {loadingJefes ? (
             <div className="flex items-center justify-center h-32">
               <Loader2 className="w-8 h-8 animate-spin text-brand-500" />
@@ -837,14 +976,14 @@ export default function ComunidadDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-700">
-                  {jefes.length === 0 ? (
+                  {jefesFiltrados.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="text-center py-12 text-gray-500">
-                        No hay jefes asignados a esta comunidad
+                        {jefes.length === 0 ? 'No hay jefes asignados a esta comunidad' : 'Sin resultados para ese filtro'}
                       </td>
                     </tr>
                   ) : (
-                    jefes.map((j) => (
+                    jefesFiltrados.map((j) => (
                       <tr key={j.id} className="hover:bg-gray-700/30 transition-colors">
                         <td className="px-6 py-4 font-medium text-white">{j.nombre}</td>
                         <td className="px-6 py-4 text-gray-400">{j.celular}</td>
@@ -870,6 +1009,30 @@ export default function ComunidadDetailPage() {
 
       {activeTab === 'activaciones' && (
         <div className="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-3 border-b border-gray-700">
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Buscar por cliente, celular o dispositivo..."
+                value={activacionSearch}
+                onChange={(e) => setActivacionSearch(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 bg-gray-700 border border-gray-600 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+            <select
+              value={activacionResultado}
+              onChange={(e) => setActivacionResultado(e.target.value as 'todos' | 'EXITOSO' | 'FALLIDO')}
+              className="px-3 py-1.5 bg-gray-700 border border-gray-600 rounded-lg text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >
+              <option value="todos">Todos</option>
+              <option value="EXITOSO">Exitosos</option>
+              <option value="FALLIDO">Fallidos</option>
+            </select>
+            <span className="text-xs text-gray-500 whitespace-nowrap">
+              {activacionesFiltradas.length} de {activaciones.length}
+            </span>
+          </div>
           {loadingActivaciones ? (
             <div className="flex items-center justify-center h-32">
               <Loader2 className="w-8 h-8 animate-spin text-brand-500" />
@@ -890,14 +1053,14 @@ export default function ComunidadDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-700">
-                  {activaciones.length === 0 ? (
+                  {activacionesFiltradas.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="text-center py-12 text-gray-500">
-                        No hay activaciones recientes
+                        {activaciones.length === 0 ? 'No hay activaciones recientes' : 'Sin resultados para ese filtro'}
                       </td>
                     </tr>
                   ) : (
-                    activaciones.map((a) => {
+                    activacionesFiltradas.map((a) => {
                       const foto = a.snapshot_url || a.snapshot_urls?.[0]
                       return (
                         <tr key={a.id} className="hover:bg-gray-700/30 transition-colors">
@@ -971,12 +1134,33 @@ export default function ComunidadDetailPage() {
 
       {activeTab === 'dispositivos' && (
         <div className="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-3 border-b border-gray-700">
-            <span className="text-sm text-gray-400">{dispositivos.length} dispositivo{dispositivos.length !== 1 ? 's' : ''}</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-3 border-b border-gray-700">
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Buscar por nombre o tipo..."
+                value={dispFilterSearch}
+                onChange={(e) => setDispFilterSearch(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 bg-gray-700 border border-gray-600 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+            <select
+              value={dispFilterEstado}
+              onChange={(e) => setDispFilterEstado(e.target.value as 'todos' | 'online' | 'offline')}
+              className="px-3 py-1.5 bg-gray-700 border border-gray-600 rounded-lg text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >
+              <option value="todos">Todos</option>
+              <option value="online">Online</option>
+              <option value="offline">Offline</option>
+            </select>
+            <span className="text-xs text-gray-500 whitespace-nowrap">
+              {dispositivosFiltrados.length} de {dispositivos.length}
+            </span>
             {!isAdmin && (
               <button
                 onClick={handleOpenAsignarDispositivo}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 text-white text-xs font-medium rounded-lg hover:bg-brand-700 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 text-white text-xs font-medium rounded-lg hover:bg-brand-700 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Asignar dispositivo
@@ -1001,14 +1185,14 @@ export default function ComunidadDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-700">
-                  {dispositivos.length === 0 ? (
+                  {dispositivosFiltrados.length === 0 ? (
                     <tr>
                       <td colSpan={isAdmin ? 5 : 6} className="text-center py-12 text-gray-500">
-                        No hay dispositivos en esta comunidad
+                        {dispositivos.length === 0 ? 'No hay dispositivos en esta comunidad' : 'Sin resultados para ese filtro'}
                       </td>
                     </tr>
                   ) : (
-                    dispositivos.map((dispositivo) => (
+                    dispositivosFiltrados.map((dispositivo) => (
                       <tr
                         key={dispositivo.id}
                         className="hover:bg-gray-700/30 transition-colors"
@@ -1275,11 +1459,17 @@ export default function ComunidadDetailPage() {
           <div className="bg-gray-800 rounded-xl shadow-xl w-full max-w-md mx-4 p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold text-white">Crear Cliente</h2>
-              <button onClick={() => setShowCreateCliente(false)} className="text-gray-400 hover:text-white">
+              <button onClick={() => { setShowCreateCliente(false); setCreateClienteError(null) }} className="text-gray-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleCreateCliente} className="space-y-4">
+              {createClienteError && (
+                <div className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p>{createClienteError}</p>
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-1">Nombre</label>
                 <input
@@ -1316,7 +1506,7 @@ export default function ComunidadDetailPage() {
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowCreateCliente(false)}
+                  onClick={() => { setShowCreateCliente(false); setCreateClienteError(null) }}
                   className="px-4 py-2 text-gray-300 bg-gray-700 rounded-lg hover:bg-gray-600 transition-colors"
                 >
                   Cancelar

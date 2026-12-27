@@ -52,7 +52,7 @@ DNSServer        dnsServer;
 //  DATOS WHATSEG / MQTT
 // ═══════════════════════════════════════════
 
-const char* device_id   = "whatseg-016";
+const char* device_id   = "whatseg-019";
 const char* mqtt_server = "187.77.5.214";
 const int   mqtt_port   = 1883;
 const char* mqtt_user   = "esp8266_device";

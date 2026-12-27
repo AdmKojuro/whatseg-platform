@@ -1803,6 +1803,50 @@ def api_acoustic_mqtt():
     return jsonify({"ok": True})
 
 
+@app.route("/api/detect/person", methods=["POST"])
+def api_detect_person():
+    """Detecta si hay personas en una imagen usando YOLO11n.
+    Acepta multipart/form-data con campo 'image'  O  JSON con campo 'image_base64'.
+    Respuesta: { person_detected: bool, count: int, confidence: float }
+    """
+    img = None
+
+    if "image" in request.files:
+        img_bytes = request.files["image"].read()
+        arr = np.frombuffer(img_bytes, np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    elif request.is_json:
+        data = request.get_json(silent=True) or {}
+        b64 = data.get("image_base64", "")
+        if b64:
+            b64 = b64.split(",")[-1]   # quitar prefijo data:image/...;base64,
+            img_bytes = base64.b64decode(b64)
+            arr = np.frombuffer(img_bytes, np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+
+    if img is None:
+        return jsonify({"error": "imagen requerida (multipart 'image' o JSON 'image_base64')"}), 400
+
+    model = _get_yolo_model()
+    if model is None:
+        return jsonify({"error": "modelo YOLO no disponible"}), 503
+
+    results = model(img, conf=CONFIG.person_confidence,
+                    imgsz=CONFIG.main_imgsz, classes=[0], verbose=False)
+
+    confidences = []
+    for r in results:
+        if r.boxes is not None:
+            for box in r.boxes:
+                confidences.append(float(box.conf[0]))
+
+    return jsonify({
+        "person_detected": len(confidences) > 0,
+        "count":           len(confidences),
+        "confidence":      round(max(confidences), 3) if confidences else 0.0,
+    })
+
+
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({

@@ -150,7 +150,7 @@ export default function JefeDetailPage() {
 
   // Filter out already-assigned communities from the select
   const assignedComunidadIds = new Set(
-    jefe?.comunidades?.map((jc) => jc.comunidad_id) || []
+    jefe?.jefes_comunidades?.map((jc) => jc.comunidad_id) || []
   )
   const availableComunidades = comunidades.filter(
     (c) => !assignedComunidadIds.has(c.id)
@@ -254,7 +254,7 @@ export default function JefeDetailPage() {
             </div>
             <div className="flex justify-between">
               <dt className="text-gray-500">Comunidades</dt>
-              <dd className="text-white">{jefe.comunidades?.length ?? 0}</dd>
+              <dd className="text-white">{jefe.jefes_comunidades?.length ?? 0}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-gray-500">Creado</dt>
@@ -330,9 +330,9 @@ export default function JefeDetailPage() {
           </div>
 
           {/* List of assigned communities */}
-          {jefe.comunidades && jefe.comunidades.length > 0 ? (
+          {jefe.jefes_comunidades && jefe.jefes_comunidades.length > 0 ? (
             <div className="space-y-2">
-              {jefe.comunidades.map((jc) => (
+              {jefe.jefes_comunidades.map((jc) => (
                 <div
                   key={jc.id}
                   className="flex items-center justify-between p-3 bg-gray-900 rounded-lg"
@@ -341,10 +341,10 @@ export default function JefeDetailPage() {
                     <Building2 className="w-4 h-4 text-blue-600" />
                     <div>
                       <p className="font-medium text-white text-sm">
-                        {jc.comunidad?.nombre || 'Comunidad'}
+                        {jc.comunidades?.nombre || 'Comunidad'}
                       </p>
-                      {jc.comunidad?.codigo && (
-                        <p className="text-xs text-gray-500">{jc.comunidad.codigo}</p>
+                      {jc.comunidades?.codigo && (
+                        <p className="text-xs text-gray-500">{jc.comunidades.codigo}</p>
                       )}
                     </div>
                   </div>

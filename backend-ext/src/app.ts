@@ -34,6 +34,10 @@ import adminAppRouter from './modules/admin-app/admin-app.routes'
 import videoporteroRouter from './modules/videoportero/videoportero.routes'
 import ezcloudRouter from './modules/ezcloud/ezcloud.routes'
 import domoticaWaRouter from './modules/domotica-wa/domotica-wa.routes'
+import dispositivosRouter from './modules/dispositivos/dispositivos.routes'
+import mqttDevicesRouter from './modules/dispositivos/mqtt-devices.routes'
+import adminsRouter from './modules/admins/admins.routes'
+import jefesRouter from './modules/jefes/jefes.routes'
 
 export function createApp() {
   const app = express()
@@ -42,6 +46,8 @@ export function createApp() {
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }))
   app.use(cors({ origin: '*' }))
+  // Raw binary parser for camera clip uploads (must be before express.json)
+  app.use('/ext/ezcloud/clip-upload', express.raw({ type: '*/*', limit: '200mb' }))
   app.use(express.json({ limit: '10mb' }))
   app.use(express.urlencoded({ extended: true }))
   app.use(morgan('dev'))
@@ -83,6 +89,10 @@ export function createApp() {
   app.use('/ext/videoportero', videoporteroRouter)
   app.use('/ext/ezcloud', ezcloudRouter)
   app.use('/ext/domotica-wa', domoticaWaRouter)
+  app.use('/ext/dispositivos', dispositivosRouter)
+  app.use('/ext/mqtt-devices', mqttDevicesRouter)
+  app.use('/ext/admins', adminsRouter)
+  app.use('/ext/jefes', jefesRouter)
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'whatseg-backend-ext', version: '2.0.0' })

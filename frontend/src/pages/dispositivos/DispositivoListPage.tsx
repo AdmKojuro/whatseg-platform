@@ -3,7 +3,7 @@ import {
   Cpu, RefreshCw, Search, Wifi, WifiOff, CheckCircle2, XCircle,
   AlertCircle, Filter, Settings, Zap, Unlink, Link2, Camera,
   Play, X, Save, Loader2, Clock, ChevronLeft, ChevronRight,
-  Video, ExternalLink,
+  Video, ExternalLink, Bell, BellOff,
 } from 'lucide-react'
 import { dispositivoService } from '../../services/dispositivo.service'
 import { comunidadService } from '../../services/comunidad.service'
@@ -75,8 +75,10 @@ export default function DispositivoListPage() {
   const [loadingEz, setLoadingEz] = useState(false)
   const [ezForm, setEzForm] = useState<CreateCuentaEzcloudInput & { id?: string }>({ nombre: '', app_key: '', app_secret: '', base_url: 'https://os.ezcloud.uniview.com' })
   const [savingEz, setSavingEz] = useState(false)
-  const [ezStreamUrl, setEzStreamUrl] = useState<string | null>(null)
-  const [loadingStream, setLoadingStream] = useState(false)
+
+  // EZCloud alertas toggle (default: active)
+  const [ezAlertasActivas, setEzAlertasActivas] = useState(true)
+  const [togglingAlertas, setTogglingAlertas] = useState(false)
 
   const showMsg = (msg: string) => {
     setSuccess(msg)
@@ -111,6 +113,20 @@ export default function DispositivoListPage() {
     setFunciones([])
     setDetailLoading(false)
     setConfigForm({ nombre: dev.nombre || '', tipo: dev.tipo || '', id_interno: dev.id_interno || '' })
+    setEzAlertasActivas(true)  // default active; no GET endpoint needed
+  }
+
+  const handleToggleAlertas = async () => {
+    const serial = selected?.ezcloud_serial || selected?.id_interno?.replace('ezcloud:', '')
+    if (!serial) return
+    const newVal = !ezAlertasActivas
+    setTogglingAlertas(true)
+    try {
+      await ezcloudService.setAlertas(serial, newVal)
+      setEzAlertasActivas(newVal)
+      showMsg(newVal ? 'Alertas de movimiento activadas' : 'Alertas de movimiento desactivadas')
+    } catch { setError('Error al cambiar alertas') }
+    finally { setTogglingAlertas(false) }
   }
 
   const handleSync = async (platform: string) => {
@@ -170,19 +186,6 @@ export default function DispositivoListPage() {
       showMsg('Cuenta eliminada')
       fetchCuentasEz()
     } catch { setError('Error al eliminar cuenta') }
-  }
-
-  const handleGetStream = async () => {
-    const serial = selected?.ezcloud_serial || selected?.id_interno?.replace('ezcloud:', '')
-    if (!serial) return
-    setLoadingStream(true)
-    setEzStreamUrl(null)
-    try {
-      const res = await ezcloudService.getStream(serial, selected?.ezcloud_channel ?? '1')
-      const url = (res.data as { url: string }).url
-      setEzStreamUrl(url)
-    } catch { setError('No se pudo obtener la URL de stream') }
-    finally { setLoadingStream(false) }
   }
 
   const handleAsignar = async () => {
@@ -609,28 +612,49 @@ export default function DispositivoListPage() {
                       <dt className="text-gray-500">Canal</dt>
                       <dd className="text-white">{selected.ezcloud_channel ?? '1'}</dd>
                     </div>
-                    <div className="mt-3 pt-3 border-t border-gray-700 space-y-2">
-                      <button
-                        onClick={handleGetStream}
-                        disabled={loadingStream}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-violet-700/30 text-violet-300 border border-violet-600/30 rounded-lg hover:bg-violet-700/50 disabled:opacity-50 transition-colors"
-                      >
-                        {loadingStream ? <Loader2 className="w-3 h-3 animate-spin" /> : <Video className="w-3 h-3" />}
-                        Obtener URL de stream
-                      </button>
-                      {ezStreamUrl && (
-                        <div className="flex items-center gap-2">
-                          <input
-                            readOnly
-                            value={ezStreamUrl}
-                            className="flex-1 px-2 py-1 text-xs font-mono bg-gray-900 border border-gray-600 rounded text-gray-300 truncate"
-                          />
-                          <a href={ezStreamUrl} target="_blank" rel="noopener noreferrer"
-                            className="p-1 text-gray-400 hover:text-white">
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
+                    <div className="mt-3 pt-3 border-t border-gray-700 space-y-3">
+                      {/* Alertas de movimiento toggle */}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5">
+                          {ezAlertasActivas
+                            ? <Bell className="w-3 h-3 text-emerald-400" />
+                            : <BellOff className="w-3 h-3 text-gray-500" />}
+                          <span className="text-xs text-gray-400">Alertas de movimiento (WhatsApp)</span>
                         </div>
-                      )}
+                        <button
+                          onClick={handleToggleAlertas}
+                          disabled={togglingAlertas}
+                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:opacity-50 ${
+                            ezAlertasActivas ? 'bg-emerald-500' : 'bg-gray-600'
+                          }`}
+                        >
+                          {togglingAlertas
+                            ? <Loader2 className="absolute left-1/2 -translate-x-1/2 w-3 h-3 animate-spin text-white" />
+                            : <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                                ezAlertasActivas ? 'translate-x-4' : 'translate-x-0.5'
+                              }`} />}
+                        </button>
+                      </div>
+
+                      {/* Webhook URL — para configurar la cámara */}
+                      <div className="space-y-1">
+                        <p className="text-[10px] text-gray-500 uppercase tracking-widest">URL de alarma (configurar en cámara)</p>
+                        <div className="flex items-center gap-1.5">
+                          <span className="flex-1 px-2 py-1 text-[10px] font-mono bg-gray-900 border border-gray-700 rounded text-gray-400 truncate select-all">
+                            https://api.whatseg.com/api/ext/ezcloud/alarm-webhook
+                          </span>
+                          <button
+                            onClick={() => navigator.clipboard.writeText('https://api.whatseg.com/api/ext/ezcloud/alarm-webhook').then(() => showMsg('URL copiada'))}
+                            className="p-1 text-gray-500 hover:text-white transition-colors"
+                            title="Copiar URL"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-gray-600">
+                          Registra esta URL en EZCloud o en la configuración HTTP de la cámara para recibir alertas con foto.
+                        </p>
+                      </div>
                     </div>
                   </dl>
                 ) : (

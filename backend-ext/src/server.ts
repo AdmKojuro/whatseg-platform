@@ -8,8 +8,9 @@ import { iniciarMonitoreo } from './modules/guardia/guardia.service'
 import { syncConVision } from './modules/placas/placas.service'
 import { iniciarAutoProcess, iniciarSchedulerComunicados } from './modules/asistente/asistente.service'
 import { initBotonWs } from './modules/boton/boton.ws'
-import { initBotonWA } from './modules/soporte/soporte.wa'
 import { initRondasWs } from './modules/rondas/rondas.ws'
+import { startEzcloudPoller, startSnapshotPoller } from './modules/ezcloud/ezcloud.poller'
+import { startActivacionesPoller } from './modules/activaciones/activaciones.poller'
 import jwt from 'jsonwebtoken'
 
 async function main() {
@@ -62,9 +63,15 @@ async function main() {
     // Iniciar scheduler de comunicados programados
     iniciarSchedulerComunicados(60_000)
 
-    // Iniciar WhatsApp Soporte Bilingüe (Baileys)
-    initBotonWA().catch(e => console.error('[SOPORTE-WA] Init error:', e.message))
-    console.log('[SOPORTE-WA] Iniciando conexión WhatsApp…')
+    // Iniciar poller de alarmas EZCloud (alarm list API — fallback)
+    startEzcloudPoller()
+
+    // Iniciar poller de detección de movimiento por comparación de snapshots
+    // (EZCloud SA server no soporta listAlarms ni webhook push)
+    startSnapshotPoller()
+
+    // Iniciar poller de activaciones de residentes → notifica jefes por WhatsApp
+    startActivacionesPoller()
   })
 }
 

@@ -221,6 +221,19 @@ export async function getClientesWhatsapp(comunidadId: string): Promise<string[]
   return rows.map(r => r.celular)
 }
 
+/** Get WhatsApp numbers of active jefes assigned to a community. */
+export async function getJefesWhatsapp(comunidadId: string): Promise<string[]> {
+  const rows = await prisma.$queryRawUnsafe<{ celular: string }[]>(
+    `SELECT j.celular
+     FROM jefes j
+     JOIN jefes_comunidades jc ON jc.jefe_id = j.id
+     WHERE jc.comunidad_id = $1
+       AND j.activo = true`,
+    comunidadId
+  )
+  return rows.map(r => r.celular)
+}
+
 /** Get PROTECCION status for all clients in a community */
 export async function getProteccionClientes(
   comunidadId: string

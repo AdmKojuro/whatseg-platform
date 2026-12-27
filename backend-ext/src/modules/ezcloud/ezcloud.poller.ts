@@ -124,6 +124,16 @@ export async function handleAlarm(alarm: EzAlarm, client: EzcloudClient): Promis
     }
   }
 
+  // 3.5 Person detection — skip alert if no person in snapshot
+  if (picFilePath || picUrl) {
+    const hasPerson = await detectPersonInSnapshot(picFilePath, picUrl)
+    if (!hasPerson) {
+      console.log(`[ezcloud-poller] Sin persona — ignorando alerta ${alarm.alarmId}`)
+      if (picFilePath) await fs.unlink(picFilePath).catch(() => {})
+      return
+    }
+  }
+
   // 4. Build caption
   const typeName =
     alarm.alarmType === 2 ? 'Detección de persona' :
@@ -143,10 +153,25 @@ export async function handleAlarm(alarm: EzAlarm, client: EzcloudClient): Promis
     } else {
       await sendTextToAll(phones, caption)
     }
-    console.log(`[ezcloud-poller] Alarma ${alarm.alarmId} → ${phones.length} destinatarios WhatsApp`)
-  } else {
-    // No WhatsApp recipients — clean up pic if we have one
-    if (picFilePath) await fs.unlink(picFilePath).catch(() => {})
+    console.log(`[ezcloud-poller] Alarma ${alarm.alarmId} → ${phones.length} clientes WhatsApp`)
+  }
+
+  // 5b. Send WhatsApp to jefes assigned to this community
+  const jefesPhones = await repo.getJefesWhatsapp(disp.comunidad_id)
+  if (jefesPhones.length > 0) {
+    if (picFilePath) {
+      await sendFileToAll(jefesPhones, picFilePath, caption)
+    } else if (picUrl) {
+      await sendSnapshotToAll(jefesPhones, picUrl, caption)
+    } else {
+      await sendTextToAll(jefesPhones, caption)
+    }
+    console.log(`[ezcloud-poller] Alarma ${alarm.alarmId} → ${jefesPhones.length} jefes WhatsApp`)
+  }
+
+  // Clean up temp file if nobody was notified
+  if (picFilePath && phones.length === 0 && jefesPhones.length === 0) {
+    await fs.unlink(picFilePath).catch(() => {})
   }
 
   // 6. Trigger physical ALARMA devices in the community
@@ -366,6 +391,46 @@ export function stopSnapshotPoller(): void {
   if (snapPollerTimer) {
     clearInterval(snapPollerTimer)
     snapPollerTimer = null
+  }
+}
+
+// ─── person detection via vision service ─────────────────────────────────────
+
+/**
+ * Calls the vision service YOLO person detector with the snapshot.
+ * Returns true if a person is detected, or true on error (fail-open: never miss a real alert).
+ */
+async function detectPersonInSnapshot(
+  picFilePath: string | null,
+  picUrl:      string | null
+): Promise<boolean> {
+  const visionUrl = process.env.VISION_URL ?? 'http://localhost:8001'
+  try {
+    let imageBuffer: Buffer | null = null
+
+    if (picFilePath) {
+      imageBuffer = await fs.readFile(picFilePath)
+    } else if (picUrl) {
+      const res = await fetch(picUrl, { signal: AbortSignal.timeout(8_000) })
+      if (res.ok) imageBuffer = Buffer.from(await res.arrayBuffer())
+    }
+
+    if (!imageBuffer) return true   // no image to analyze → fail open
+
+    const b64 = imageBuffer.toString('base64')
+    const res = await fetch(`${visionUrl}/api/detect/person`, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ image_base64: b64 }),
+      signal:  AbortSignal.timeout(12_000),
+    })
+    if (!res.ok) return true   // vision service error → fail open
+    const data = await res.json() as { person_detected: boolean; count: number; confidence: number }
+    console.log(`[ezcloud-poller] YOLO persona: ${data.person_detected} (n=${data.count} conf=${data.confidence})`)
+    return data.person_detected
+  } catch (e: any) {
+    console.error('[ezcloud-poller] detectPerson error (fail open):', e.message)
+    return true   // fail open: si el vision service está caído, no perdemos alertas reales
   }
 }
 

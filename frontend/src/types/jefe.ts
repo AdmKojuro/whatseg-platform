@@ -6,7 +6,7 @@ export interface Jefe {
   puede_registrar: boolean
   created_at: string
   updated_at: string
-  comunidades?: JefeComunidad[]
+  jefes_comunidades?: JefeComunidad[]
 }
 
 export interface JefeComunidad {
@@ -14,7 +14,7 @@ export interface JefeComunidad {
   jefe_id: string
   comunidad_id: string
   created_at: string
-  comunidad?: { id: string; nombre: string; codigo: string }
+  comunidades?: { id: string; nombre: string; codigo: string }
 }
 
 export interface CreateJefeInput {

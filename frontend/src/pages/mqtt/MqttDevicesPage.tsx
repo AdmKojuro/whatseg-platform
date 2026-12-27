@@ -34,9 +34,10 @@ export default function MqttDevicesPage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [testing, setTesting] = useState<string | null>(null)
+  const [confirmDeleteDevice, setConfirmDeleteDevice] = useState<{ kind: string; deviceId: string } | null>(null)
+  const [infoModal, setInfoModal] = useState<{ title: string; message: string; variant: 'success' | 'error' } | null>(null)
 
   // Edit modal
   const [showEditModal, setShowEditModal] = useState(false)
@@ -88,9 +89,8 @@ export default function MqttDevicesPage() {
     fetchData()
   }, [fetchData])
 
-  const showSuccessMsg = (msg: string) => {
-    setSuccess(msg)
-    setTimeout(() => setSuccess(null), 3000)
+  const showInfo = (title: string, message: string, variant: 'success' | 'error' = 'success') => {
+    setInfoModal({ title, message, variant })
   }
 
   const handleRelayCountChange = (count: number) => {
@@ -130,13 +130,12 @@ export default function MqttDevicesPage() {
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!registerForm.kind || !registerForm.device_id) {
-      setError('Kind y Device ID son obligatorios')
+      showInfo('Error', 'Kind y Device ID son obligatorios', 'error')
       return
     }
 
     try {
       setRegistering(true)
-      setError(null)
       await mqttService.register({
         kind: registerForm.kind,
         device_id: registerForm.device_id,
@@ -145,13 +144,13 @@ export default function MqttDevicesPage() {
         nombres: registerForm.nombres.filter((n) => n.trim()),
         tipos: registerForm.tipos.filter((t) => t.trim()),
       })
-      showSuccessMsg('Dispositivo MQTT registrado exitosamente')
       setShowRegisterModal(false)
       setRegisterForm({ kind: '', device_id: '', comunidad_id: '', relay_count: 1, nombres: [''], tipos: [''] })
       await fetchData()
+      showInfo('Registrado', 'Dispositivo MQTT registrado exitosamente')
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al registrar dispositivo'
-      setError(message)
+      showInfo('Error', message, 'error')
     } finally {
       setRegistering(false)
     }
@@ -159,15 +158,14 @@ export default function MqttDevicesPage() {
 
   const handleTest = async (device: MqttDevice) => {
     const firstChannel = device.channels?.[0]
-    if (!firstChannel) { setError('El dispositivo no tiene canales registrados'); return }
+    if (!firstChannel) { showInfo('Error', 'El dispositivo no tiene canales registrados', 'error'); return }
     const key = `${device.kind}:${device.device_id}`
     try {
       setTesting(key)
-      setError(null)
       await dispositivoService.probar(firstChannel.id)
-      showSuccessMsg(`Pulso enviado a ${device.device_id} canal ${firstChannel.channel}`)
+      showInfo('Pulso enviado', `Señal enviada a ${device.device_id} — canal ${firstChannel.channel}`)
     } catch {
-      setError('Error al probar el dispositivo')
+      showInfo('Error', 'Error al probar el dispositivo', 'error')
     } finally {
       setTesting(null)
     }
@@ -191,39 +189,50 @@ export default function MqttDevicesPage() {
     if (!editingDevice) return
     try {
       setSaving(true)
-      setError(null)
+      const alreadyAssigned = !!editingDevice?.comunidad?.id
       await Promise.all(
         editForm.channels.map(ch =>
-          dispositivoService.asignar(ch.id, {
-            comunidad_id: editForm.comunidad_id,
-            nombre: ch.nombre || `Canal ${ch.channel}`,
-            tipo: ch.tipo || undefined,
-          })
+          alreadyAssigned
+            ? mqttService.update(ch.id, {
+                comunidad_id: editForm.comunidad_id,
+                nombre: ch.nombre || `Canal ${ch.channel}`,
+                tipo: ch.tipo || 'CAMARA',
+              })
+            : dispositivoService.asignar(ch.id, {
+                comunidad_id: editForm.comunidad_id,
+                nombre: ch.nombre || `Canal ${ch.channel}`,
+                tipo: ch.tipo || 'CAMARA',
+              })
         )
       )
-      showSuccessMsg('Dispositivo actualizado')
       setShowEditModal(false)
       setEditingDevice(null)
       await fetchData()
+      showInfo('Actualizado', 'El dispositivo fue actualizado correctamente')
     } catch {
-      setError('Error al guardar cambios')
+      showInfo('Error', 'Error al guardar cambios', 'error')
     } finally {
       setSaving(false)
     }
   }
 
-  const handleDelete = async (kind: string, deviceId: string) => {
-    if (!window.confirm(`Eliminar el dispositivo MQTT ${deviceId}?`)) return
+  const handleDelete = (kind: string, deviceId: string) => {
+    setConfirmDeleteDevice({ kind, deviceId })
+  }
 
+  const executeDelete = async () => {
+    if (!confirmDeleteDevice) return
+    const { kind, deviceId } = confirmDeleteDevice
     const deleteKey = `${kind}:${deviceId}`
+    setConfirmDeleteDevice(null)
     try {
       setDeleting(deleteKey)
       await mqttService.delete(kind, deviceId)
-      showSuccessMsg('Dispositivo eliminado')
       await fetchData()
+      showInfo('Eliminado', `El dispositivo ${deviceId} fue eliminado correctamente`)
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al eliminar dispositivo'
-      setError(message)
+      showInfo('Error', message, 'error')
     } finally {
       setDeleting(null)
     }
@@ -286,17 +295,11 @@ export default function MqttDevicesPage() {
         </div>
       </div>
 
-      {/* Messages */}
+      {/* Error de carga de página */}
       {error && (
         <div className="flex items-center gap-2 p-4 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400">
           <AlertCircle className="w-5 h-5 shrink-0" />
           <p>{error}</p>
-        </div>
-      )}
-      {success && (
-        <div className="flex items-center gap-2 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-emerald-400 text-sm">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <p>{success}</p>
         </div>
       )}
 
@@ -630,6 +633,42 @@ export default function MqttDevicesPage() {
           </div>
         </form>
       </Modal>
+
+      {/* ── Modal: Confirmar Eliminar ─────────────────────────────────── */}
+      {confirmDeleteDevice && (
+        <Modal isOpen onClose={() => setConfirmDeleteDevice(null)} title="Eliminar dispositivo">
+          <p className="text-gray-300 mb-2">
+            ¿Confirmas que deseas eliminar el dispositivo{' '}
+            <span className="font-semibold text-white">{confirmDeleteDevice.deviceId}</span>?
+          </p>
+          <p className="text-xs text-red-400 mb-6">
+            Se eliminarán también todas las activaciones asociadas. Esta acción no se puede deshacer.
+          </p>
+          <div className="flex justify-end gap-3">
+            <Button variant="outline" onClick={() => setConfirmDeleteDevice(null)}>Cancelar</Button>
+            <Button variant="danger" onClick={executeDelete}>Eliminar</Button>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Modal: Información (éxito / error) ───────────────────────── */}
+      {infoModal && (
+        <Modal isOpen onClose={() => setInfoModal(null)} title={infoModal.title}>
+          <div className="flex items-start gap-3 mb-6">
+            {infoModal.variant === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            )}
+            <p className={infoModal.variant === 'success' ? 'text-emerald-300' : 'text-red-300'}>
+              {infoModal.message}
+            </p>
+          </div>
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={() => setInfoModal(null)}>Cerrar</Button>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }
