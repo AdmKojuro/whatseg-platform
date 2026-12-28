@@ -19,9 +19,11 @@ async function evoFetch(path: string, options: RequestInit = {}) {
 }
 
 export async function enviarViaEvo(phone: string, texto: string) {
+  // JIDs (@s.whatsapp.net, @lid) are passed as-is; plain phones strip non-digits
+  const number = phone.includes('@') ? phone : phone.replace(/\D/g, '')
   const r = await evoFetch(`/message/sendText/${EVO_INST}`, {
     method: 'POST',
-    body: JSON.stringify({ number: phone.replace(/\D/g, ''), text: texto }),
+    body: JSON.stringify({ number, text: texto }),
   })
   if (!r.ok) throw new Error(`Evolution API ${r.status}: ${await r.text()}`)
 }
@@ -132,9 +134,9 @@ async function procesarMensajeEntrante(data: any) {
       phone = mapped.startsWith('+') ? mapped : `+${mapped.replace(/\D/g, '')}`
       console.log(`[domotica-wa] LID ${lid} → ${phone}`)
     } else {
-      // LID desconocido — usar LID como identificador temporal
-      phone = `lid_${lid}`
-      console.log(`[domotica-wa] LID ${lid} sin mapeo — usando id temporal`)
+      // LID desconocido — usar JID completo como clave de sesión
+      phone = `${lid}@lid`
+      console.log(`[domotica-wa] LID ${lid} sin mapeo — solicitando número al usuario`)
     }
   } else {
     return  // ignorar grupos y otros

@@ -49,6 +49,15 @@ export async function getLidPhone(lid: string): Promise<string | null> {
   return rows[0]?.telefono ?? null
 }
 
+/** Guarda o actualiza el mapeo LID → teléfono en lid_registros */
+export async function saveLidPhone(lid: string, telefono: string, nombre?: string): Promise<void> {
+  await prisma.$executeRaw`
+    INSERT INTO lid_registros (lid, telefono, nombre)
+    VALUES (${lid}, ${telefono}, ${nombre ?? null})
+    ON CONFLICT (lid) DO UPDATE SET telefono = ${telefono}, nombre = COALESCE(${nombre ?? null}, lid_registros.nombre)
+  `
+}
+
 /** Devuelve true si no hay mensajes previos de este número */
 export async function esPrimerMensaje(celular: string): Promise<boolean> {
   const rows = await prisma.$queryRaw<{ c: bigint }[]>`

@@ -11,6 +11,7 @@ interface Dispositivo {
 }
 
 type Sesion =
+  | { step: 'registro_lid' }
   | { step: 'seleccion_comunidad'; cliente: Cliente; comunidades: Comunidad[] }
   | { step: 'menu';                cliente: Cliente; comunidad: Comunidad; dispositivos: Dispositivo[] }
   | { step: 'seleccion_dispositivo'; cliente: Cliente; comunidad: Comunidad; dispositivos: Dispositivo[] }
@@ -80,6 +81,56 @@ export async function procesarMensajeBot(phone: string, nombre: string, texto: s
   if (esSaludo(input)) clearSesion(phone)
 
   const sesion = getSesion(phone)
+
+  // ── Sin sesión: LID desconocido — pedir número ───────────────────────────────
+  if (!sesion && phone.endsWith('@lid')) {
+    setSesion(phone, { step: 'registro_lid' })
+    return [
+      '👋 *Hola!* Para identificarte en nuestro sistema,',
+      'por favor escribe tu *número de celular*.',
+      '',
+      'Ejemplo: *3001234567*',
+    ].join('\n')
+  }
+
+  // ── Registro de LID ───────────────────────────────────────────────────────────
+  if (sesion?.step === 'registro_lid') {
+    const lid = phone.replace('@lid', '')
+    const digits = input.replace(/\D/g, '')
+    if (digits.length < 10) {
+      return [
+        'Por favor escribe un número de celular válido (mínimo 10 dígitos).',
+        '',
+        'Ejemplo: *3001234567*',
+      ].join('\n')
+    }
+    const celular = digits.length === 10 ? '57' + digits : digits
+    const cliente = await repo.buscarClientePorCelular(celular)
+    if (!cliente) {
+      clearSesion(phone)
+      return [
+        '⚠️ *Usuario no autorizado*',
+        '',
+        `El número ${digits} no se encuentra registrado en el sistema de la comunidad.`,
+        '',
+        'Solicita a la administración el registro de tu número.',
+      ].join('\n')
+    }
+    await repo.saveLidPhone(lid, celular, cliente.nombre)
+    console.log(`[bot-wa] LID ${lid} registrado → ${celular} (${cliente.nombre})`)
+    const comunidades = await repo.listarComunidadesCliente(cliente.id)
+    if (comunidades.length === 0) {
+      clearSesion(phone)
+      return ['⚠️ *Usuario no autorizado*', '', 'No tienes comunidades asignadas.', '', 'Comunícate con tu administrador.'].join('\n')
+    }
+    if (comunidades.length === 1) {
+      const dispositivos = await repo.listarDispositivosComunidad(comunidades[0].id)
+      setSesion(phone, { step: 'menu', cliente, comunidad: comunidades[0], dispositivos })
+      return '✅ *Número vinculado correctamente*\n\n' + buildMenu(cliente, comunidades[0], dispositivos, phone)
+    }
+    setSesion(phone, { step: 'seleccion_comunidad', cliente, comunidades })
+    return '✅ *Número vinculado correctamente*\n\n' + buildComunidadesList(comunidades)
+  }
 
   // ── Sin sesión: inicio ────────────────────────────────────────────────────────
   if (!sesion) {
