@@ -40,8 +40,42 @@ const mqttClient = mqtt.connect(MQTT_URL, {
   reconnectPeriod: 5000,
 });
 
-mqttClient.on("connect", () => console.log("[Central] MQTT connected"));
+// Mensajes will retenidos que llegan en los primeros 30 s son backlog
+// histórico del broker, no desconexiones en tiempo real — se ignoran.
+const mqttStartupTs = Date.now();
+const MQTT_GRACE_MS = 30_000;
+
+mqttClient.on("connect", () => {
+  console.log("[Central] MQTT connected");
+  mqttClient.subscribe("whatseg/+/status", { qos: 1 });
+  mqttClient.subscribe("whatseg/+/will",   { qos: 1 });
+});
 mqttClient.on("error", (e) => console.log("[Central] MQTT error:", e.message));
+
+// ── Presencia: actualiza online en DB según status/will ──
+mqttClient.on("message", async (topic, payload) => {
+  const parts = topic.split("/"); // ["whatseg", "<device_id>", "status"|"will"]
+  if (parts.length !== 3 || parts[0] !== "whatseg") return;
+  const deviceId = parts[1];
+  const event    = parts[2];
+  const msg      = payload.toString();
+
+  if (event === "status" && msg.startsWith("online")) {
+    await pool.query(
+      `UPDATE dispositivos SET online = true, mqtt_last_seen = NOW(), updated_at = NOW()
+       WHERE mqtt_device_id = $1`,
+      [deviceId]
+    ).catch(e => console.error("[Central] DB online update error:", e.message));
+  } else if (event === "will" && msg === "offline") {
+    // Ignorar durante arranque — son mensajes retenidos del historial del broker
+    if (Date.now() - mqttStartupTs < MQTT_GRACE_MS) return;
+    await pool.query(
+      `UPDATE dispositivos SET online = false, updated_at = NOW()
+       WHERE mqtt_device_id = $1`,
+      [deviceId]
+    ).catch(e => console.error("[Central] DB offline update error:", e.message));
+  }
+});
 
 // ── Middleware ────────────────────────────────────────────
 app.use(express.json());
@@ -53,7 +87,7 @@ async function requireAuth(req, res, next) {
     return res.status(401).json({ error: "Token requerido" });
   }
   try {
-    const resp = await fetch(`http://${BACKEND_HOST}:${BACKEND_PORT}/api/dashboard/stats`, {
+    const resp = await fetch(`http://${BACKEND_HOST}:${BACKEND_PORT}/dashboard/stats`, {
       headers: { Authorization: auth },
     });
     if (resp.status !== 200) {
@@ -715,7 +749,7 @@ app.all("/api/*", (req, res) => {
   const options = {
     hostname: BACKEND_HOST,
     port: BACKEND_PORT,
-    path: req.originalUrl,
+    path: req.originalUrl.replace(/^\/api/, ''),
     method: req.method,
     headers: { ...req.headers, host: `${BACKEND_HOST}:${BACKEND_PORT}` },
     timeout: 15000,

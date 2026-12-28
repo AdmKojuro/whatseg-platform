@@ -1,4 +1,4 @@
-import api from './api'
+import api, { extApi } from './api'
 import type { Dispositivo } from '../types/dispositivo'
 
 export const dispositivoService = {
@@ -6,7 +6,7 @@ export const dispositivoService = {
   sinConfigurar: () => api.get<Dispositivo[]>('/dispositivos/sin-configurar'),
   getEstado: (id: string) => api.get(`/dispositivos/${id}/estado`),
   getFunciones: (id: string) => api.get(`/dispositivos/${id}/funciones`),
-  probar: (id: string) => api.post(`/dispositivos/${id}/probar`),
+  probar: (id: string) => extApi.post(`/ext/dispositivos/${id}/probar`),
   configurar: (id: string, data: Record<string, unknown>) => api.post(`/dispositivos/${id}/configurar`, data),
   asignar: (id: string, data: { comunidad_id: string; nombre: string; tipo?: string }) => api.post(`/dispositivos/${id}/asignar`, data),
   desasignar: (id: string) => api.post(`/ext/dispositivos/${id}/desasignar`),
