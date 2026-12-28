@@ -69,11 +69,12 @@ export async function esPrimerMensaje(celular: string): Promise<boolean> {
 // ── Consultas para el bot de acceso ──────────────────────────────────────────
 
 export async function buscarClientePorCelular(celular: string): Promise<{ id: string; nombre: string; celular: string } | null> {
-  // Normalize: strip leading + so "+573202413815" and "573202413815" both match
+  // Normalize both sides: strip leading + from input AND from DB column
+  // so "+573013906060", "573013906060", "3013906060" all resolve correctly
   const c = celular.replace(/^\+/, '')
   const rows = await prisma.$queryRaw<{ id: string; nombre: string; celular: string }[]>`
     SELECT id::text AS id, nombre, celular
-    FROM clientes WHERE celular = ${c} LIMIT 1
+    FROM clientes WHERE regexp_replace(celular, '^\+', '') = ${c} LIMIT 1
   `
   return rows[0] ?? null
 }
